@@ -1,1 +1,6 @@
+venv/
+__pycache__/
 .env
+alembic/
+alembic.ini
+alembic.sh
