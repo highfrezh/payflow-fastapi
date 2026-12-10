@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.pool import NullPool
-from config import settings
+from app.core.config import settings
 
 # Database ENGINE - Convert PostgreSQL URL to async
 async_database_url = settings.DATABASE_URL
