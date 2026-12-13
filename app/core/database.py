@@ -14,11 +14,6 @@ AsyncSessionLocal = async_sessionmaker(
 
 Base = declarative_base()
 
-# Create tables asynchronously
-async def create_tables():
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
 async def get_db():
     async with AsyncSessionLocal() as session:
         try:

@@ -1,5 +1,10 @@
+alembic==1.20.1
+asyncpg==0.32.0
 fastapi==0.165.2
 pydantic==2.14.4
-SQLAlchemy==2.1.10
+pydantic-settings==2.16.4
+sqlalchemy[asyncio]==2.1.10
 uvicorn==0.56.0
-alembic==1.20.1
+passlib[bcrypt]
+python-jose[cryptography]
+email-validator==2.4.0

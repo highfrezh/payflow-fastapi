@@ -88,6 +88,14 @@ class UnauthorizedAccessError(DomainError):
         super().__init__(msg, details=details)
         self.resource = resource
 
+# --------------------------------------------------------------------------- #
+# Authentication (shared: users, accounts, transfers all require valid auth)   #
+# --------------------------------------------------------------------------- #
+class InvalidTokenError(DomainError):
+    status_code = status.HTTP_401_UNAUTHORIZED
+    error_code = "INVALID_TOKEN"
+    message = "Could not validate credentials."
+
 
 class AccountAccessForbiddenError(UnauthorizedAccessError):
     """Raised when an account exists but belongs to a different user."""
