@@ -4,6 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import IntegrityError, InterfaceError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.features.auth.router import router as auth_router
+from app.features.accounts.router import router as accounts_router
 
 from app.core import handlers
 from app.core.exceptions import DomainError
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
 
     # ... include routers here ...
     app.include_router(auth_router)
+    app.include_router(accounts_router)
     return app
 
 

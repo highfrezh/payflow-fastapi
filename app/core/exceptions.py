@@ -123,3 +123,12 @@ class DuplicateResourceError(ConflictError):
 
     def __init__(self, resource: str) -> None:
         super().__init__(f"{resource} already exists.")
+
+
+class InvalidCountryError(DomainError):
+    status_code = status.HTTP_400_BAD_REQUEST
+    error_code = "INVALID_COUNTRY"
+    message = "The provided country code is not supported."
+
+    def __init__(self, country: str) -> None:
+        super().__init__(details={"country": country})
