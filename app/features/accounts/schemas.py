@@ -20,3 +20,4 @@ class AccountResponse(BaseModel):
 
 class DepositRequest(BaseModel):
     amount: Decimal = Field(..., gt=0, decimal_places=4)
+    idempotency_key: str = Field(..., min_length=8, max_length=255)

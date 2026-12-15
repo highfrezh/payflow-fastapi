@@ -2,6 +2,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.features.accounts.models import Account, AccountStatus
+from app.features.transfers.models import Transaction, LedgerEntry
 
 class AccountRepository:
     def __init__(self, session: AsyncSession):
@@ -41,3 +42,26 @@ class AccountRepository:
         stmt = select(Account).where(Account.user_id == user_id)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+
+    async def get_transaction_by_idempotency_key(self, key: str) -> Transaction | None:
+        stmt = select(Transaction).where(Transaction.idempotency_key == key)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_accounts_for_deposit_lock(self, user_id) -> list[Account]:
+        """Lock the user's account and the system clearing account in ID order."""
+        stmt = (
+            select(Account)
+            .where((Account.user_id == user_id) | (Account.is_system.is_(True)))
+            .order_by(Account.id)
+            .with_for_update()
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    def add_transaction(self, txn: Transaction) -> None:
+        self.session.add(txn)
+
+    def add_ledger_entries(self, entries: list[LedgerEntry]) -> None:
+        self.session.add_all(entries)
