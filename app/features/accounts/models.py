@@ -12,10 +12,10 @@ class AccountStatus(str, enum.Enum):
     FROZEN = "frozen"
     CLOSED = "closed"
 
-class Account(Base):
+class Account(Base):    
     __tablename__ = "accounts"
     __table_args__ = (
-        UniqueConstraint("user_id", "currency", "country", name="uq_accounts_user_currency_country"),
+        UniqueConstraint("user_id", name="uq_accounts_user_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

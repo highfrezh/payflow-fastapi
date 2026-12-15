@@ -2,8 +2,9 @@ import uuid
 import random
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.exceptions import AccountNotFoundError
 from app.features.accounts.repository import AccountRepository
-from app.features.accounts.schemas import AccountCreateRequest
+from app.features.accounts.schemas import AccountCreateRequest, DepositRequest
 from app.features.accounts.models import Account
 from app.features.accounts.exceptions import AccountAlreadyExistsError, UnauthorizedAccountAccessError
 from app.core.models import Country
@@ -27,15 +28,15 @@ class AccountService:
         if not await self.session.get(Country, data.country):
             raise InvalidCountryError(data.country)
 
-        # 2. Duplicate check (per user + currency + country)
-        if await self.repo.get_by_user_currency_country(user_id, data.currency, data.country):
+        # 2. Duplicate check (per user + country)
+        if await self.repo.get_by_user_country(user_id, data.country):
             raise AccountAlreadyExistsError()
 
         # 3. Generate number from the ACCOUNT's country, not the user's
         account_number = await self._generate_account_number(data.country)
 
         # 4. Create + commit
-        account = await self.repo.create(user_id, data.currency, data.country, account_number)
+        account = await self.repo.create(user_id, data.country, account_number)
         await self.session.commit()
         await self.session.refresh(account)
         return account
@@ -54,3 +55,14 @@ class AccountService:
             raise UnauthorizedAccountAccessError()
             
         return account
+
+    async def deposit(self, user_id: uuid.UUID, data: DepositRequest) -> Account:
+            account = await self.repo.get_by_user(user_id)
+            if not account:
+                raise AccountNotFoundError("source")
+            account.balance += data.amount
+            await self.session.commit()
+            await self.session.refresh(account)
+            return account
+
+    

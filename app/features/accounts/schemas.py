@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.features.accounts.models import AccountStatus
 
 class AccountCreateRequest(BaseModel):
-    currency: str = Field(default="UAD", min_length=3, max_length=3)
     country: str = Field(..., min_length=2, max_length=2, description="ISO 3166-1 alpha-2 code")
 
 class AccountResponse(BaseModel):
@@ -18,3 +17,6 @@ class AccountResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class DepositRequest(BaseModel):
+    amount: Decimal = Field(..., gt=0, decimal_places=4)
