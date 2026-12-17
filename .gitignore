@@ -4,3 +4,4 @@ __pycache__/
 alembic/
 alembic.ini
 alembic.sh
+test_rate_limit.py

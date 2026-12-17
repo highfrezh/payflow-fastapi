@@ -10,6 +10,7 @@ from app.features.transfers.service import TransferService
 from app.features.accounts.service import AccountService
 from app.features.accounts.schemas import AccountResponse, DepositRequest
 from app.features.accounts.router import get_account_service
+from app.core.rate_limit import rate_limit_by_user
 
 router = APIRouter(prefix="/api/v1/transfers", tags=["Transfers"])
 
@@ -20,7 +21,11 @@ def get_transfer_service(
     return TransferService(db)
 
 
-@router.post("/", response_model=TransferResponse, status_code=status.HTTP_200_OK)
+@router.post(
+        "/", 
+        response_model=TransferResponse, 
+        status_code=status.HTTP_200_OK,
+        dependencies=[Depends(rate_limit_by_user(limit=10, window_seconds=60, bucket="transfers")),],)
 async def make_transfer(
     data: TransferRequest,
     current_user: Annotated[User, Depends(get_current_user)],
@@ -29,7 +34,11 @@ async def make_transfer(
     return await service.execute_transfer(current_user.id, data)
 
 # In production this would be an external webhook or payment rail confirmation — here it’s just sandbox funding.
-@router.post("/deposit", response_model=AccountResponse)
+@router.post(
+        "/deposit", 
+        response_model=AccountResponse,
+        status_code=status.HTTP_200_OK,
+        dependencies=[Depends(rate_limit_by_user(limit=10, window_seconds=60, bucket="deposits")),],)
 async def deposit(
     data: DepositRequest,
     current_user: Annotated[User, Depends(get_current_user)],

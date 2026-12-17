@@ -10,11 +10,14 @@ from app.features.transfers.exceptions import (
 from app.features.transfers.models import Transaction, LedgerEntry, EntryType
 from app.features.transfers.repository import TransferRepository
 from app.features.transfers.schemas import TransferRequest, TransferResponse
+from app.features.notifications.models import OutboxEvent
+from app.features.notifications.repository import OutboxRepository
 
 class TransferService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.repo = TransferRepository(session)
+        self.outbox = OutboxRepository(session)
 
     async def execute_transfer(
         self, sender_id: uuid.UUID, data: TransferRequest
@@ -90,6 +93,17 @@ class TransferService:
             ),
         ]
         self.repo.add_entries(entries)
+
+        # 6b. Queue the outbox event — same transaction as the transfer
+        self.outbox.add(OutboxEvent(
+            event_type="transfer.completed",
+            payload={
+                "transaction_id": str(txn.id),
+                "source_account_number": source.account_number,
+                "destination_account_number": destination.account_number,
+                "amount": str(data.amount),
+            },
+        ))
 
         # 7. Commit atomically
         try:

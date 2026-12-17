@@ -4,6 +4,8 @@ class Settings(BaseSettings):
     # Database Configuration
     DATABASE_URL: str
 
+    REDIS_URL: str 
+
     # JWT Configuration
     SECRET_KEY: str
     ALGORITHM: str

@@ -132,3 +132,20 @@ class InvalidCountryError(DomainError):
 
     def __init__(self, country: str) -> None:
         super().__init__(details={"country": country})
+
+
+class RateLimitError(DomainError):
+    """Raised when a client exceeds the rate limit for an endpoint."""
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    error_code = "RATE_LIMIT_EXCEEDED"
+    message = "Too many requests. Please try again later."
+    retryable = True
+
+    def __init__(self, *, limit: int, window_seconds: int, retry_after: int) -> None:
+        super().__init__(
+            details={
+                "limit": limit,
+                "window_seconds": window_seconds,
+                "retry_after_seconds": retry_after,
+            }
+        )

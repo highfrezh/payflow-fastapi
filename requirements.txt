@@ -8,3 +8,5 @@ uvicorn==0.56.0
 passlib[bcrypt]
 python-jose[cryptography]
 email-validator==2.4.0
+redis[asyncio]
+requests

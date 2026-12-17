@@ -14,6 +14,7 @@ from app.features.auth.schemas import (
     TokenResponse,
     RefreshTokenRequest
 )
+from app.core.rate_limit import rate_limit_by_ip
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
@@ -24,7 +25,11 @@ def get_auth_service(db: Annotated[AsyncSession, Depends(get_db)]) -> AuthServic
 
 
 # --- 1. Register ---
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+        "/register", 
+        response_model=UserResponse, 
+        status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(rate_limit_by_ip(limit=3, window_seconds=60, bucket="auth.register")),],)
 async def register(
     data: UserRegisterRequest,
     service: Annotated[AuthService, Depends(get_auth_service)]
@@ -37,7 +42,11 @@ async def register(
 
 
 # --- 2. Login ---
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+        "/login", 
+        response_model=TokenResponse,
+        dependencies=[Depends(rate_limit_by_ip(limit=5, window_seconds=60, bucket="auth.login")),],)
+
 async def login(
     data: UserLoginRequest,
     service: Annotated[AuthService, Depends(get_auth_service)]

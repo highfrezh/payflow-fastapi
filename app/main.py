@@ -10,6 +10,7 @@ from app.features.transfers.router import router as transfers_router
 from app.core import handlers
 from app.core.exceptions import DomainError
 from app.core.database import engine 
+from app.core.redis import redis_client
 
 
 # 1. Define the lifespan FIRST
@@ -21,6 +22,7 @@ async def lifespan(app: FastAPI):
     # Shutdown
     print("Shutting down...")
     await engine.dispose()
+    await redis_client.aclose()
 
 
 # 2. Pass it into the App Factory
