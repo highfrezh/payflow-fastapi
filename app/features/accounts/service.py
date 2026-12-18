@@ -1,11 +1,12 @@
 import uuid
-import random
+import json
+from app.core import cache
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import AccountNotFoundError
 from app.features.accounts.repository import AccountRepository
-from app.features.accounts.schemas import AccountCreateRequest, DepositRequest
+from app.features.accounts.schemas import AccountCreateRequest, DepositRequest, AccountResponse
 from app.features.accounts.models import Account
 from app.features.accounts.exceptions import AccountAlreadyExistsError, UnauthorizedAccountAccessError
 from app.core.models import Country
@@ -13,7 +14,7 @@ from app.features.accounts.models import Account
 from app.core.exceptions import InvalidCountryError
 from app.features.transfers.models import Transaction, LedgerEntry, EntryType
 
-
+ACCOUNTS_CACHE_TTL_SECONDS = 60
 
 
 class AccountService:
@@ -45,10 +46,35 @@ class AccountService:
         account = await self.repo.create(user_id, data.country, account_number)
         await self.session.commit()
         await self.session.refresh(account)
+        # 5. Invalidate cache for this user
+        await cache.delete(f"cache:accounts:{user_id}")
         return account
 
-    async def get_user_accounts(self, user_id: uuid.UUID) -> list[Account]:
-        return await self.repo.get_all_by_user(user_id)
+    # async def get_user_accounts(self, user_id: uuid.UUID) -> list[Account]:
+    #     return await self.repo.get_all_by_user(user_id)
+
+    async def get_user_accounts(self, user_id: uuid.UUID) -> list[AccountResponse]:
+        key = f"cache:accounts:{user_id}"
+
+        # 1. Try the cache first (fast path)
+        raw = await cache.get_raw(key)
+        if raw is not None:
+            return [AccountResponse.model_validate(item) for item in json.loads(raw)]
+
+        # 2. Miss → read PostgreSQL
+        account = await self.repo.get_by_user(user_id)   # adapt if yours is get_all_by_user
+        accounts = [account] if account else []
+
+        # 3. Serialize to the API shape and cache it
+        responses = [AccountResponse.model_validate(a) for a in accounts]
+        await cache.set_raw(
+            key,
+            json.dumps([r.model_dump(mode="json") for r in responses]),
+            ACCOUNTS_CACHE_TTL_SECONDS,
+        )
+        return responses
+
+
 
     async def get_account_details(self, user_id: uuid.UUID, account_id: uuid.UUID) -> Account:
         account = await self.repo.get_by_id(account_id)
@@ -117,6 +143,7 @@ class AccountService:
             return account
 
         await self.session.refresh(user_account)
+        await cache.delete(f"cache:accounts:{user_id}")
         return user_account
 
     

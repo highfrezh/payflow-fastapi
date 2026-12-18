@@ -13,6 +13,7 @@ from app.features.transfers.schemas import TransferRequest, TransferResponse,Tra
 from app.features.notifications.models import OutboxEvent
 from app.features.notifications.repository import OutboxRepository
 from app.features.transfers.exceptions import TransactionNotFoundError
+from app.core import cache
 
 class TransferService:
     def __init__(self, session: AsyncSession):
@@ -144,6 +145,10 @@ class TransferService:
             raise
 
         await self.session.refresh(txn)
+        await cache.delete(
+        f"cache:accounts:{sender_id}",
+        f"cache:accounts:{destination.user_id}",)
+        
         return TransferResponse(
             transaction_id=txn.id,
             status=txn.status,

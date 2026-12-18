@@ -37,3 +37,13 @@ def account_service(mock_session):
     service = AccountService(mock_session)
     service.repo = AsyncMock()
     return service
+
+@pytest.fixture(autouse=True)
+def noop_cache(monkeypatch):
+    """Tests never touch real Redis unless they explicitly override."""
+    async def _get(key): return None
+    async def _set(key, value, ttl): pass
+    async def _delete(*keys): pass
+    monkeypatch.setattr("app.core.cache.get_raw", _get)
+    monkeypatch.setattr("app.core.cache.set_raw", _set)
+    monkeypatch.setattr("app.core.cache.delete", _delete)

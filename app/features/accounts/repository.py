@@ -22,11 +22,11 @@ class AccountRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_all_by_user(self, user_id: uuid.UUID) -> list[Account]:
-        """Fetch all accounts belonging to a specific user."""
-        stmt = select(Account).where(Account.user_id == user_id)
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+    # async def get_all_by_user(self, user_id: uuid.UUID) -> list[Account]:
+    #     """Fetch all accounts belonging to a specific user."""
+    #     stmt = select(Account).where(Account.user_id == user_id)
+    #     result = await self.session.execute(stmt)
+    #     return list(result.scalars().all())
 
     async def create(self, user_id: uuid.UUID, country: str, account_number: str) -> Account:
         new_account = Account(
