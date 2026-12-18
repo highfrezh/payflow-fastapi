@@ -11,6 +11,7 @@ from app.core import handlers
 from app.core.exceptions import DomainError
 from app.core.database import engine 
 from app.core.redis import redis_client
+import os
 
 
 # 1. Define the lifespan FIRST
@@ -33,6 +34,13 @@ def create_app() -> FastAPI:
         description="PayFlow API. is a payment processing API...",
         lifespan=lifespan
     )
+
+
+    @app.middleware("http")
+    async def add_instance_id(request, call_next):
+        response = await call_next(request)
+        response.headers["X-Instance-ID"] = str(os.getpid())
+        return response
 
     app.add_exception_handler(DomainError, handlers.domain_error_handler)
     app.add_exception_handler(RequestValidationError, handlers.validation_error_handler) # Pydantic validation errors
