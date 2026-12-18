@@ -1,185 +1,263 @@
-fintech-backend/
-│
-├── app/
-│   ├── __init__.py
-│   ├── main.py                        # FastAPI app factory, lifespan, global exception handlers
-│   │
-│   ├── core/                          # SHARED INFRASTRUCTURE (no business logic)
-│   │   ├── __init__.py
-│   │   ├── config.py                  # Settings via Pydantic BaseSettings (.env)
-│   │   ├── database.py                # Engine, async session factory, get_db dependency
-│   │   ├── security.py                # JWT creation/verification, password hashing, get_current_user
-│   │   └── exceptions.py              # DomainError base class + global HTTP exception handlers
-│   │
-│   └── features/                      # VERTICAL SLICES (each is self-contained)
-│       │
-│       ├── __init__.py
-│       │
-│       ├── auth/                      # FEATURE: Authentication
-│       │   ├── __init__.py
-│       │   ├── router.py              # POST /auth/register, POST /auth/login
-│       │   ├── schemas.py             # RegisterRequest, LoginRequest, TokenResponse
-│       │   ├── service.py             # AuthService: hash password, verify, issue JWT
-│       │   ├── repository.py          # UserRepository: find_by_email, create_user
-│       │   └── models.py              # User ORM model (id, email, hashed_password, created_at)
-│       │
-│       ├── accounts/                  # FEATURE: Account management
-│       │   ├── __init__.py
-│       │   ├── router.py              # POST /accounts, GET /accounts/{id}, GET /accounts/{id}/balance
-│       │   ├── schemas.py             # AccountCreate, AccountResponse, BalanceResponse
-│       │   ├── service.py             # AccountService: create account, validate ownership, calc balance
-│       │   ├── repository.py          # AccountRepository: get_by_id, create, get_by_user
-│       │   └── models.py              # Account ORM model (id, user_id, account_number, currency, created_at)
-│       │
-│       ├── transfers/                 # FEATURE: Money movement (the core fintech slice)
-│       │   ├── __init__.py
-│       │   ├── router.py              # POST /transfers, POST /deposits, POST /withdrawals
-│       │   ├── schemas.py             # TransferRequest, TransferResponse, DepositRequest, WithdrawRequest
-│       │   ├── service.py             # TransferService: validate balance, orchestrate ledger entries,
-│       │   │                          #   enforce idempotency, raise InsufficientFundsError
-│       │   ├── repository.py          # LedgerRepository: create_entry, get_entries_for_account,
-│       │   │                          #   check_idempotency_key, get_balance_from_entries
-│       │   └── models.py              # Transaction ORM model (id, idempotency_key, status, created_at)
-│       │                              # LedgerEntry ORM model (id, transaction_id, account_id,
-│       │                              #   amount, entry_type, created_at)
-│       │
-│       └── users/                     # FEATURE: User profile (optional, but clean)
-│           ├── __init__.py
-│           ├── router.py              # GET /users/me, PATCH /users/me
-│           ├── schemas.py             # UserResponse, UserUpdate
-│           ├── service.py             # UserService: get profile, update profile
-│           ├── repository.py          # UserRepository: get_by_id, update
-│           └── models.py              # (imports from auth/models.py — User is shared)
-│
-├── alembic/                           # Database migrations
-│   ├── versions/
-│   │   └── 001_initial.py             # Creates users, accounts, transactions, ledger_entries tables
-│   └── env.py
-│
-├── tests/                             # TESTS (mirror the feature structure)
-│   ├── __init__.py
-│   ├── conftest.py                    # Fixtures: test DB, async client, seeded users/accounts
-│   │
-│   ├── auth/
-│   │   ├── __init__.py
-│   │   ├── test_router.py             # Integration: register → login → get token
-│   │   └── test_service.py            # Unit: password hashing, JWT issuance
-│   │
-│   ├── accounts/
-│   │   ├── __init__.py
-│   │   ├── test_router.py             # Integration: create account, get balance
-│   │   └── test_service.py            # Unit: balance calculation from ledger entries
-│   │
-│   └── transfers/
-│       ├── __init__.py
-│       ├── test_router.py             # Integration: transfer → check balances → retry with same key
-│       └── test_service.py            # Unit: insufficient funds, idempotency, double-entry validation
-│
-├── .env                               # Local secrets (never committed)
-├── .env.example                       # Template for environment variables
-├── .gitignore
-├── alembic.ini
-├── pyproject.toml                     # Dependencies (fastapi, sqlalchemy, alembic, pytest, etc.)
-└── README.md
+# PayFlow — Distributed Wallet & Payment Processing Engine
 
-
-
-With your folder structure ready and PostgreSQL chosen, the best way to start is to build **one vertical slice at a time**, beginning with the foundation that everything else depends on. The order is important because each slice relies on the one before it, and this approach keeps you from getting stuck in a layer-by-layer build that never produces a working feature.
-
-Here is the step-by-step order to build, with concrete details for PostgreSQL integration at each stage.
+A pan-African payments backend built with **FastAPI**, **PostgreSQL**, **Redis**, and **Docker**.
+PayFlow issues country-scoped account numbers, moves money through an append-only
+double-entry ledger, and runs as stateless API instances behind a load balancer with
+shared state in PostgreSQL and Redis.
 
 ---
 
-### 🧱 Step 1: Build `core/` — The Shared Foundation
+## System Architecture (HLD)
 
-Before you write a single route, you need the infrastructure that every feature will use. This is not a vertical slice; it is the platform the slices run on. The goal of this step is to have a **working database connection** and a **test session fixture** that proves you can talk to PostgreSQL.
+![PayFlow High-Level Design](docs/payflow-hld.png)
 
-**What to build:**
-- **`core/config.py`**: A `Settings` class using `pydantic-settings` that reads your PostgreSQL connection string from `.env`. The database URL should use the `postgresql+asyncpg://` scheme, because you are building an async application.
-- **`core/database.py`**: Create the async engine and session factory. Use `create_async_engine` with connection pooling settings that include `pool_pre_ping=True` for liveness checks. The `get_db` dependency should yield a session, commit on success, and roll back on exception—this dependency owns the transaction lifecycle, and your repositories should only call `flush()`, never `commit()`. Set `expire_on_commit=False` on the session factory; with the default `True`, accessing an object after commit triggers a lazy load that fails in async code.
-- **`core/exceptions.py`**: Define a base `DomainError` class and the global exception handlers that convert domain errors into HTTP responses. This keeps `HTTPException` out of your service and repository layers.
+*High-level design: stateless application tier behind a load balancer, PostgreSQL as the
+source of truth for the ledger, Redis for rate-limit counters and cache-aside, and a
+transactional outbox feeding asynchronous notification workers. Components shown beyond
+the current scope (broker, read replica, sharding, metrics pipeline) are listed under
+[Future work](#future-work) and are **not** implemented.*
 
-**PostgreSQL-specific detail:** Your `DATABASE_URL` in `.env` will look like `postgresql+asyncpg://user:password@localhost:5432/fintech_db`. Install the dependencies `sqlalchemy[asyncio]` and `asyncpg` alongside FastAPI.
+### What is implemented (solid arrows in the HLD)
 
-**Milestone:** You should be able to start a Python shell, import `get_db`, and execute a trivial `SELECT 1` against PostgreSQL. If that works, your foundation is solid.
+- nginx round-robin → two stateless FastAPI instances (`X-Instance-ID` header proves routing)
+- JWT auth (access + refresh, rotation) — no server-side session state
+- PostgreSQL primary: accounts, append-only `ledger_entries`, `transactions`, `countries`
+- Redis: distributed rate-limit counters + cache-aside for account reads
+- Transactional outbox table + background worker (polls `outbox_events`)
+- Global exception handling with a single JSON error envelope
+- 13 unit tests (`pytest -v`)
 
----
-
-### 🔐 Step 2: Build `features/auth/` — The First Vertical Slice
-
-Auth is the first slice because every other feature needs to know who the user is. Building it end-to-end through all five layers—router, schema, service, repository, model—will prove that your architecture works and give you a template for every feature that follows.
-
-**What to build:**
-- **`models.py`**: A `User` ORM model with `id` (UUID), `email` (unique), `hashed_password`, and timestamps. Use SQLAlchemy 2.0 typed syntax: `Mapped[UUID]` for the ID and `Mapped[str]` for non-nullable fields. Add a `TimestampMixin` with `server_default=func.now()` so the database, not the ORM, generates timestamps—this is more resilient.
-- **`schemas.py`**: `RegisterRequest` (email, password), `LoginRequest`, and `TokenResponse`. Validate that the email is a valid format and the password meets a minimum length.
-- **`repository.py`**: `UserRepository` with `get_by_email` and `create_user`. The repository receives an `AsyncSession` and uses `session.flush()` after adding a user, not `commit()`.
-- **`service.py`**: `AuthService` with `register` (hash the password, check for duplicates, create the user) and `login` (verify the password, issue a JWT). Use `passlib` or `bcrypt` for hashing and `python-jose` or `PyJWT` for tokens.
-- **`router.py`**: `POST /auth/register` and `POST /auth/login`. The routes should be thin: validate with schemas, call the service, return the response.
-
-**PostgreSQL-specific detail:** Run your first Alembic migration. Initialize Alembic with `alembic init alembic`, configure `env.py` to import your `Base` and all models, and generate an initial migration with `alembic revision --autogenerate -m "create users table"`. Apply it with `alembic upgrade head`. This is the moment your `User` model becomes a real PostgreSQL table.
-
-**Milestone:** You can register a user via `POST /auth/register`, log in via `POST /auth/login`, and receive a JWT. The user exists in PostgreSQL. You can verify this with a `psql` query.
+Components on the HLD that are **not** implemented yet: message broker, PostgreSQL read
+replica, sharding, out-of-band metrics pipeline — see [Future work](#future-work).
 
 ---
 
-### 🏦 Step 3: Build `features/accounts/` — The Second Slice
+## Highlights
 
-Accounts depend on auth: an account belongs to a user. This slice introduces a relationship between features—the `Account` model has a foreign key to `users.id`—and it teaches you how to scope data access to the authenticated user.
-
-**What to build:**
-- **`models.py`**: An `Account` ORM model with `id` (UUID), `user_id` (foreign key to `users.id`), `account_number` (unique), `currency`, and timestamps. Do not add a mutable `balance` column yet—balances will be derived from ledger entries in the next step.
-- **`repository.py`**: `AccountRepository` with `create`, `get_by_id`, and `get_by_user`. Every query that fetches an account for a user should include `WHERE user_id = :user_id` to enforce ownership.
-- **`service.py`**: `AccountService` with `create_account` (generate a unique account number, associate it with the current user) and `get_account` (raise `AccountNotFoundError` if the account does not belong to the user).
-- **`router.py`**: `POST /accounts` (create) and `GET /accounts/{account_id}` (retrieve). Use a `get_current_user` dependency from `core/security.py` to authenticate the request.
-
-**PostgreSQL-specific detail:** Generate a new Alembic migration for the `accounts` table. Because `Account` has a foreign key, Alembic will include the constraint in the migration. Apply it and verify the relationship in PostgreSQL.
-
-**Milestone:** An authenticated user can create an account and retrieve it. A second user cannot retrieve the first user's account.
-
----
-
-### 💸 Step 4: Build `features/transfers/` — The Core Fintech Slice
-
-This is the heaviest and most important slice. It introduces the **double-entry ledger**, **idempotency**, and **atomic money movement**—the concepts that separate a fintech backend from a generic CRUD app.
-
-**What to build:**
-- **`models.py`**: Two models.
-    - **`Transaction`**: `id` (UUID), `idempotency_key` (unique, not null), `status` (enum: pending/completed/failed), timestamps. The unique constraint on `idempotency_key` is your first line of defense against duplicate processing.
-    - **`LedgerEntry`**: `id` (UUID), `transaction_id` (foreign key), `account_id` (foreign key), `amount` (use `NUMERIC(18, 4)` or `DECIMAL`—**never `FLOAT`**, because floating-point math loses precision with money), `direction` (enum: debit/credit), and `created_at`. This table is **append-only**: entries are never updated or deleted; corrections are new reversing entries.
-- **`repository.py`**: `LedgerRepository` with `check_idempotency_key`, `create_entry`, `get_entries_for_account`, and `get_balance_from_entries` (a `SUM` query that calculates the balance by summing credits and subtracting debits).
-- **`service.py`**: `TransferService.execute_transfer`. The logic:
-    1. Check if the `idempotency_key` already exists. If it does, return the cached response instead of processing again.
-    2. Fetch the source account and verify sufficient funds. **In a production system you would lock the account row with `FOR UPDATE` to prevent race conditions**, but for a practice project, you can start without locking and add it later as a learning step.
-    3. Create a `Transaction` record.
-    4. Create **two `LedgerEntry` records**: a debit from the source account and a credit to the destination account, for the same amount. This is the double-entry invariant: the sum of all entries is always zero.
-    5. Return a `TransferResponse` with the transaction ID and new balance.
-- **`router.py`**: `POST /transfers`. Require an `Idempotency-Key` header (or a field in the request body). The route should be thin: validate the schema, call the service, return the response.
-
-**PostgreSQL-specific detail:** Generate and apply an Alembic migration for both `transactions` and `ledger_entries`. The unique index on `idempotency_key` is critical. Consider adding an index on `ledger_entries.account_id` for balance queries.
-
-**Milestone:** A user can transfer money to another account. The `ledger_entries` table contains exactly two rows for the transaction (one debit, one credit). Retrying the same request with the same idempotency key returns the original response without creating new entries. The balance calculated from the ledger matches expectations.
+- **Concurrency-safe double-entry ledger** — every money movement writes one `Transaction`
+  and exactly two append-only `LedgerEntry` rows (DEBIT + CREDIT) with `Numeric(18,4)`
+  amounts; balances are updated under `SELECT … FOR UPDATE` row locks acquired in
+  deterministic UUID order to prevent deadlocks. Verified invariant:
+  `SUM(credits) − SUM(debits) = 0.0000` across deposits and transfers.
+- **Deterministic, collision-free account numbers** — `{ISO 3166-1 numeric country code}{7-digit PostgreSQL sequence}`
+  (e.g. Nigeria → `566…`), backed by a seeded `countries` table covering all 54 African
+  countries. No random generation, no retry loops.
+- **End-to-end idempotency** — client-supplied `Idempotency-Key` on transfers and deposits,
+  persisted under a `UNIQUE` database constraint. A replayed request returns the original
+  transaction without double-debiting, including under concurrent duplicate requests.
+- **Transactional Outbox pattern** — domain events (`transfer.completed`) are written inside
+  the same database transaction as the ledger movement; an independent worker polls
+  `outbox_events`, delivers, and stamps `processed_at`. No dual-write inconsistency, no
+  lost events on crash between commit and delivery.
+- **Redis-backed distributed rate limiting** — atomic Lua fixed-window (`INCR` + `EXPIRE`),
+  per-IP and per-user scopes, fail-open on Redis outage. Verified: the 6th login attempt
+  against a 5/min limit returns `429 RATE_LIMIT_EXCEEDED` with `retry_after_seconds`,
+  before the endpoint body (and its database lookup) runs.
+- **Cache-aside on account reads** — Redis, 60s TTL, write-path invalidation on every
+  balance-changing operation, fail-open to PostgreSQL on cache outage.
+- **Horizontal scalability demonstrated** — two stateless Uvicorn instances behind nginx
+  round-robin; JWT auth, rate-limit counters, ledger reads, and idempotent replays behave
+  identically regardless of which instance serves the request.
+- **13 unit tests in ~0.5s** with no external services (repositories, session, and Redis
+  mocked), locking in transfer rules, deposit rules, rate-limit behavior, and cache
+  invalidation.
 
 ---
 
-### ✅ Step 5: Add Integration Tests (Alongside Each Slice)
+## Architecture
 
-Do not wait until the end to write tests. The vertical slice structure is designed for testing, and each slice should ship with its own tests. The most important test is `tests/transfers/test_service.py`, where you mock the repositories and verify that:
-- A transfer with insufficient funds raises `InsufficientFundsError`.
-- A duplicate idempotency key returns the cached response.
-- Every transfer creates exactly one debit and one credit entry.
+### Layering (per feature slice)
 
-For integration tests against PostgreSQL, override the `get_db` dependency with a test session that uses a separate test database. A common pattern is to create the schema once per session, then wrap each test in a transaction that is rolled back at teardown, so tests do not pollute each other.
+```
+router → schemas (Pydantic) → service (business rules) → repository → ORM model → database
+```
+
+- **Routers** are thin — validate input, delegate, return the schema. No business logic.
+- **Services** own all business rules and raise typed `DomainError` exceptions.
+- **Repositories** are the only layer that executes SQL; they return `None` for missing rows
+  and never raise domain exceptions.
+- **ORM models** never leak past the repository; **Pydantic schemas** never reach the repository.
+
+### Project layout (vertical slices)
+
+```
+app/
+├── main.py                  # app factory, lifespan, exception handler registration
+├── core/                    # shared infrastructure
+│   ├── config.py            # Pydantic Settings
+│   ├── database.py          # async engine, session factory, get_db
+│   ├── redis.py             # shared async Redis client
+│   ├── cache.py             # cache-aside helpers (fail-open)
+│   ├── security.py          # bcrypt hashing, JWT issue/decode
+│   ├── rate_limit.py        # Redis Lua fixed-window limiter (IP + user scopes)
+│   ├── models.py            # Country lookup model
+│   ├── exceptions.py        # DomainError hierarchy (shared)
+│   └── handlers.py          # global exception handlers
+└── features/
+    ├── auth/                # users, roles, register/login/refresh, get_current_user
+    ├── accounts/            # accounts, deposits (clearing-account double-entry)
+    ├── transfers/           # transactions, ledger entries, history read model
+    └── notifications/       # outbox_events model, repository, background worker
+```
+
+### Core design decisions
+
+**Double-entry ledger, not a balance column alone.** `accounts.balance` is a materialized
+cache of the ledger; correctness is defined by the invariant `SUM(credits) − SUM(debits) = 0`.
+Corrections would be reversing entries, never edits.
+
+**The clearing account.** Deposits are not money creation — they debit a system-owned
+clearing account (`is_system = true`, account `0000000000`) and credit the user's account
+in the same transaction. The ledger invariant holds from the very first deposit.
+
+**Idempotency at the database, not in the application.** The `UNIQUE` constraint on
+`transactions.idempotency_key` is the real arbiter under concurrency; the application-level
+lookup is an optimization.
+
+**Locks in deterministic order.** A transfer locks both account rows with
+`SELECT … FOR UPDATE` ordered by primary-key UUID — concurrent opposite transfers
+(A→B and B→A) acquire locks in the same order and cannot deadlock.
+
+**One account per user, one currency (UAD).** Deliberate scope reduction: with a single
+unified currency the transfer API derives the source account from the authenticated user.
+The account's country prefix is fixed at creation; the user's KYC country is a separate
+mutable field.
+
+**Transactional outbox instead of in-request side effects.** `transfer.completed` is
+written inside the transfer transaction. A separate polling worker delivers and marks it.
+A crash between commit and delivery loses no event; a rolled-back transfer leaves no orphan
+event.
+
+**Shared state, stateless instances.** Sessions are JWT (no server state), rate-limit
+counters and caches live in Redis, all durable data in PostgreSQL.
+
+**Fail-open for protective layers.** The rate limiter and cache degrade to normal operation
+when Redis is unavailable (logged). The ledger fails closed — no database means no money
+operations.
 
 ---
 
-### 🗺️ The Build Order at a Glance
+## API surface
 
-| Order | What to Build | Why It Comes Here | Working Milestone |
+| Method | Path | Auth | Notes |
 | :--- | :--- | :--- | :--- |
-| **1** | `core/` (config, database, exceptions) | Everything depends on it | You can query PostgreSQL |
-| **2** | `features/auth/` | Every other feature needs users | Register → login → JWT works |
-| **3** | `features/accounts/` | Accounts belong to users | Create and retrieve an account |
-| **4** | `features/transfers/` | Money movement depends on accounts | A transfer creates two ledger entries |
-| **5** | Tests (alongside each slice) | Proves the slice works in isolation | `pytest` passes for each feature |
+| POST | `/api/v1/auth/register` | — | 3/min per IP |
+| POST | `/api/v1/auth/login` | — | 5/min per IP; access + refresh tokens |
+| POST | `/api/v1/auth/refresh` | refresh token | token rotation; access tokens rejected here |
+| GET | `/api/v1/auth/me` | Bearer | full profile |
+| POST | `/api/v1/accounts/` | Bearer | one account per user; `country` required |
+| GET | `/api/v1/accounts/` | Bearer | cached 60s, invalidated on every write path |
+| GET | `/api/v1/accounts/{account_id}` | Bearer | ownership enforced |
+| POST | `/api/v1/accounts/deposit` | Bearer | 10/min per user; idempotent; clearing-account double-entry |
+| POST | `/api/v1/transfers/` | Bearer | 10/min per user; idempotent; row-locked double-entry |
+| GET | `/api/v1/transfers/` | Bearer | paginated history (read model over the ledger) |
+| GET | `/api/v1/transfers/{transaction_id}` | Bearer | transaction detail, owner-scoped |
 
-Start with **Step 1**. Do not move to `auth/` until you have a working `get_db` dependency and can execute a trivial query against PostgreSQL. That single foundation is what everything else—the ledger, the idempotency checks, the balance calculations—will rest on. Once that is solid, each subsequent slice becomes a focused, testable unit of work, and you will have a working fintech backend feature by feature rather than layer by layer.
+All errors share one envelope:
+
+```json
+{ "error": { "code": "...", "message": "...", "retryable": false, "details": {} } }
+```
+
+---
+
+## Running locally
+
+**Prerequisites:** Python 3.12+, PostgreSQL, Docker (for Redis and nginx).
+
+```bash
+python -m venv venv
+# Windows: venv\Scripts\activate
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+Create `.env` (see `.env.example`):
+
+```env
+DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/payflow
+REDIS_URL=redis://localhost:6379/0
+SECRET_KEY=<random-64-hex>
+ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+REFRESH_TOKEN_EXPIRE_DAYS=7
+```
+
+Start dependencies and apply migrations:
+
+```bash
+docker run -d --name payflow-redis -p 6379:6379 redis:7-alpine
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+Interactive docs: `http://127.0.0.1:8000/docs`
+
+### Background worker
+
+```bash
+python -m app.features.notifications.worker
+```
+
+### Horizontal-scaling demo (nginx + 2 instances)
+
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 0.0.0.0 --port 8001
+docker run -d --name payflow-nginx -p 8080:80 \
+  -v "$(pwd)/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:alpine
+```
+
+Responses include `X-Instance-ID` (serving process PID). Requests to
+`http://localhost:8080` alternate between instances.
+
+---
+
+## Testing
+
+```bash
+pytest -v
+```
+
+13 unit tests, no external services required (repositories, session, and Redis mocked):
+
+- `test_transfer_service.py` — insufficient funds (no commit), self-transfer, currency
+  mismatch, successful transfer (both balances, 2 ledger entries, outbox write, single
+  commit), idempotent replay (no lock, no commit, original transaction returned)
+- `test_deposit_service.py` — clearing-account double-entry, idempotent replay, missing
+  user account, missing clearing account
+- `test_rate_limit.py` — under limit allowed, over limit → `429` with
+  `retry_after_seconds`, Redis failure fails open
+- `test_cache_invalidation.py` — deposit deletes the accounts cache key
+
+---
+
+## Future work
+
+> The following are design targets visible on the HLD diagram but **not implemented** in
+> this repository.
+
+- **PostgreSQL read replica routing** — send "eligible reads" to a replica and handle
+  replication lag (sticky reads / synchronous commit on payment writes).
+- **Message broker for the outbox publisher** — publish committed outbox events to
+  Redis/RabbitMQ so delivery scales past a single polling worker (at-least-once with
+  idempotent consumers).
+- **Sharding** — not warranted at current scale; would need account-id shard keys and a
+  strategy for cross-shard transfers.
+- **Sliding-window / token-bucket rate limiting** — the current limiter is fixed-window
+  (known boundary burst).
+- **Out-of-band metrics and latency SLOs** — metrics/logging pipeline plus load test with
+  p95/p99 budgets.
+- **Cursor pagination** for transaction history (offset pagination can shift rows under
+  concurrent writes).
+- **Refresh-token revocation store** and integration tests against real PostgreSQL.
+
+---
+
+## Known limitations
+
+- Rate limiter identifies clients by `request.client.host`; behind nginx this is the proxy
+  IP unless `--proxy-headers` / `X-Forwarded-For` trust is configured.
+- Account number sequence capped at 7 digits (`MAXVALUE 9999999`).
+- Offset pagination only.
+- Unit-level tests; no database integration suite yet.
