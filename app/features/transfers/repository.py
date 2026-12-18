@@ -1,9 +1,10 @@
 from decimal import Decimal
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.accounts.models import Account
 from app.features.transfers.models import Transaction, LedgerEntry
+from sqlalchemy import select, func, and_
+from sqlalchemy.orm import aliased
 
 
 class TransferRepository:
@@ -43,3 +44,85 @@ class TransferRepository:
 
     def add_entries(self, entries: list[LedgerEntry]) -> None:
         self.session.add_all(entries)
+
+    async def get_history(
+        self, account_id, limit: int, offset: int
+    ):
+        """
+        One line per transaction involving this account.
+        Self-joins ledger_entries to fetch the counterparty entry + account.
+        Returns (rows, total_count).
+        """
+        other_entry = aliased(LedgerEntry)
+        other_account = aliased(Account)
+
+        stmt = (
+            select(
+                LedgerEntry.id.label("entry_id"),
+                LedgerEntry.transaction_id,
+                LedgerEntry.amount,
+                LedgerEntry.entry_type,
+                LedgerEntry.created_at,
+                Transaction.status,
+                other_account.account_number.label("counterparty_account_number"),
+                other_account.is_system.label("counterparty_is_system"),
+            )
+            .join(Transaction, Transaction.id == LedgerEntry.transaction_id)
+            .join(
+                other_entry,
+                and_(
+                    other_entry.transaction_id == LedgerEntry.transaction_id,
+                    other_entry.id != LedgerEntry.id,
+                ),
+            )
+            .join(other_account, other_account.id == other_entry.account_id)
+            .where(LedgerEntry.account_id == account_id)
+            .order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = (await self.session.execute(stmt)).all()
+
+        count_stmt = (
+            select(func.count())
+            .select_from(LedgerEntry)
+            .where(LedgerEntry.account_id == account_id)
+        )
+        total = (await self.session.execute(count_stmt)).scalar_one()
+
+        return rows, total
+
+    async def get_transaction_for_account(
+        self, transaction_id, account_id
+    ):
+        """Same joined shape as history, filtered to one transaction."""
+        other_entry = aliased(LedgerEntry)
+        other_account = aliased(Account)
+
+        stmt = (
+            select(
+                LedgerEntry.id.label("entry_id"),
+                LedgerEntry.transaction_id,
+                LedgerEntry.amount,
+                LedgerEntry.entry_type,
+                LedgerEntry.created_at,
+                Transaction.status,
+                other_account.account_number.label("counterparty_account_number"),
+                other_account.is_system.label("counterparty_is_system"),
+            )
+            .join(Transaction, Transaction.id == LedgerEntry.transaction_id)
+            .join(
+                other_entry,
+                and_(
+                    other_entry.transaction_id == LedgerEntry.transaction_id,
+                    other_entry.id != LedgerEntry.id,
+                ),
+            )
+            .join(other_account, other_account.id == other_entry.account_id)
+            .where(
+                LedgerEntry.account_id == account_id,
+                LedgerEntry.transaction_id == transaction_id,
+            )
+            .limit(1)
+        )
+        return (await self.session.execute(stmt)).first()

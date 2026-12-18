@@ -1,5 +1,5 @@
 from fastapi import status
-from app.core.exceptions import DomainError
+from app.core.exceptions import DomainError, ResourceNotFoundError
 
 
 class InsufficientFundsError(DomainError):
@@ -24,3 +24,9 @@ class DuplicateTransferError(DomainError):
     status_code = status.HTTP_409_CONFLICT
     error_code = "DUPLICATE_TRANSFER"
     message = "A transfer with this idempotency key was already processed."
+
+class TransactionNotFoundError(ResourceNotFoundError):
+    error_code = "TRANSACTION_NOT_FOUND"
+
+    def __init__(self, transaction_id: str | None = None):
+        super().__init__("Transaction", transaction_id)

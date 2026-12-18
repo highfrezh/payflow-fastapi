@@ -2,10 +2,11 @@ import enum
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy import String, DateTime, Enum, ForeignKey, Numeric, func
+from sqlalchemy import String, DateTime, Enum, ForeignKey, Numeric, func, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
+
 
 
 class TransactionStatus(str, enum.Enum):
@@ -36,6 +37,11 @@ class Transaction(Base):
 
 class LedgerEntry(Base):
     __tablename__ = "ledger_entries"
+
+    # Index to optimize queries filtering by account_id and ordering by created_at
+    __table_args__ = (
+        Index("ix_ledger_entries_account_created", "account_id", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

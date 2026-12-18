@@ -7,17 +7,35 @@ from app.features.transfers.exceptions import (
     SelfTransferError,
     CurrencyMismatchError,
 )
-from app.features.transfers.models import Transaction, LedgerEntry, EntryType
+from app.features.transfers.models import Transaction, LedgerEntry, EntryType,TransactionStatus
 from app.features.transfers.repository import TransferRepository
-from app.features.transfers.schemas import TransferRequest, TransferResponse
+from app.features.transfers.schemas import TransferRequest, TransferResponse,TransactionHistoryItem, TransactionHistoryPage
 from app.features.notifications.models import OutboxEvent
 from app.features.notifications.repository import OutboxRepository
+from app.features.transfers.exceptions import TransactionNotFoundError
 
 class TransferService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.repo = TransferRepository(session)
         self.outbox = OutboxRepository(session)
+
+
+    def _row_to_item(self, row) -> TransactionHistoryItem:
+        direction = "out" if row.entry_type == EntryType.DEBIT else "in"
+        is_deposit = bool(row.counterparty_is_system)
+        return TransactionHistoryItem(
+            transaction_id=row.transaction_id,
+            entry_id=row.entry_id,
+            direction=direction,
+            kind="deposit" if is_deposit else "transfer",
+            amount=row.amount,
+            counterparty_account_number=(
+                None if is_deposit else row.counterparty_account_number
+            ),
+            status=row.status,
+            created_at=row.created_at,
+        )
 
     async def execute_transfer(
         self, sender_id: uuid.UUID, data: TransferRequest
@@ -133,3 +151,34 @@ class TransferService:
             source_account_number=source.account_number,
             destination_account_number=data.destination_account_number,
         )
+
+    async def get_history(
+        self, user_id: uuid.UUID, page: int, page_size: int
+    ) -> TransactionHistoryPage:
+        account = await self.repo.get_account_by_user_id(user_id)
+        if not account:
+            raise AccountNotFoundError("source")
+
+        offset = (page - 1) * page_size
+        rows, total = await self.repo.get_history(account.id, page_size, offset)
+
+        return TransactionHistoryPage(
+            items=[self._row_to_item(r) for r in rows],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+
+    async def get_transaction_detail(
+        self, user_id: uuid.UUID, transaction_id: uuid.UUID
+    ) -> TransactionHistoryItem:
+        account = await self.repo.get_account_by_user_id(user_id)
+        if not account:
+            raise AccountNotFoundError("source")
+
+        row = await self.repo.get_transaction_for_account(
+            transaction_id, account.id
+        )
+        if not row:
+            raise TransactionNotFoundError(str(transaction_id))
+        return self._row_to_item(row)

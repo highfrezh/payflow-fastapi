@@ -10,3 +10,5 @@ python-jose[cryptography]
 email-validator==2.4.0
 redis[asyncio]
 requests
+pytest
+pytest-asyncio

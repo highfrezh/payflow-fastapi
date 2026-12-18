@@ -2,6 +2,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.pool import NullPool
 from app.core.config import settings
+from sqlalchemy.orm import DeclarativeBase
 
 # Database ENGINE - Convert PostgreSQL URL to async
 async_database_url = settings.DATABASE_URL
@@ -12,7 +13,9 @@ AsyncSessionLocal = async_sessionmaker(
     engine, class_=AsyncSession, expire_on_commit=False
 )
 
-Base = declarative_base()
+
+class Base(DeclarativeBase):
+    pass
 
 async def get_db():
     async with AsyncSessionLocal() as session:
